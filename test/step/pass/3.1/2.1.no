@@ -1,0 +1,8 @@
+pub fn main() int {
+    primes := [4]int.{1, 2, 3, 5}
+    :for &x := 0; n in primes {
+        x = n
+    } then {
+        :x
+    }
+}

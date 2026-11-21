@@ -1,0 +1,9 @@
+pub fn main() int {
+    x, &y := .{zero(), 1}
+    x, y& := .{y, x}
+    :x*y
+}
+
+fn zero() int {
+    :0
+}
