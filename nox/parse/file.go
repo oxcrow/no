@@ -5,6 +5,8 @@ import (
 	. "no/data"
 )
 
+const echo = false
+
 // Ambiguities we should be aware of?
 // Nothing. We do not depend on whitespace (newlines). They suck.
 // We shall thus design the grammar to work without semicolons, using lookahead tokens.
@@ -40,33 +42,6 @@ import (
 // Now we can parse it immediately as a struct initialization.
 // Same rule applies to tuples, also.
 
-type Parser struct {
-	State ParserState
-	Code  string
-	Ast   Ast
-}
-
-type ParserState struct {
-	// On which character/line are we parsing?
-	CharIdx int
-	LineIdx int
-	// Current and next token
-	Curr Token
-	Next Token
-}
-
-func (p Parser) CurrKind() TokenKind {
-	return p.State.Curr.Kind
-}
-
-func (p Parser) NextKind() TokenKind {
-	return p.State.Next.Kind
-}
-
-func (p Parser) IsEof() bool {
-	return p.State.CharIdx >= len(p.Code)
-}
-
 func ParseFile(filePath string) (Ast, string) {
 	code := ReadFile(filePath)
 
@@ -79,14 +54,672 @@ func ParseFile(filePath string) (Ast, string) {
 		Code: code,
 		Ast: Ast{
 			Nodes: make([]Node, 0, guessNumNodes),
-			Spans: make([]uint32, 0, guessNumNodes),
-			File:  filePath,
+			Extra: Arena{
+				Buffer: make([]byte, guessNumNodes*5),
+				Offset: 0,
+			},
+			File: filePath,
 		},
 	}
+	// It is difficult to say whether we allocated something in arena,
+	// if thet first index returned is zero. It'd be better if we
+	// inserted data in non-zero indices, such as 8, 16, etc.
+	// So, we add a dummy alloc at zero index.
+	p.Ast.Extra.Alloc(0)
 
-	testLexer(p)
+	// Initialize the parser state by running it twice.
+	p.LexWord()
+	p.LexWord()
 
+	hasMod, modNode := func() (bool, Node) {
+		if p.CurrKind() == TOKEN_MOD {
+			modToken := p.Consume(TOKEN_MOD, 0)
+			whatNode := func() Node {
+				n := Node{}
+				switch p.CurrKind() {
+				case TOKEN_XNAME:
+					n = ParseName(&p)
+				case TOKEN_DOT:
+					Die(Todo("parse-mod-path"))
+				default:
+					Die(Todo("parse-mod"))
+				}
+				return n
+			}()
+			p.Maybe(TOKEN_SEMICOLON)
+			modNode := Node{
+				CharIdx: uint16(modToken.Span[0]),
+				Kind:    NODE_MOD,
+			}
+			Ignore(whatNode)
+			return true, modNode
+		}
+		return false, Node{}
+	}()
+
+	ParseEntityList(&p, IsEntity)
+
+	if echo {
+		for _, n := range p.Ast.Nodes {
+			Dbg(p.NodeToString(n))
+		}
+	}
+
+	Ignore(hasMod, modNode)
 	return p.Ast, code
+}
+
+func ParseEntityList(p *Parser, e func(TokenKind) bool) Node {
+	listEntyNode := Node{}
+	n := Node{}
+	for e(p.CurrKind()) {
+		hasPub := p.Exists(TOKEN_PUB)
+		switch p.CurrKind() {
+		case TOKEN_FUNCTION:
+			funcNode := p.Ast.NewNode(NODE_FUNCTION)
+			p.Consume(TOKEN_FUNCTION, 0)
+			nameNode := ParseName(p)
+			p.Consume(TOKEN_LPAREN, 0)
+			listVarNode := Node{}
+			for p.CurrKind() != TOKEN_RPAREN {
+				varNode := p.Ast.NewNode(NODE_VARIABLE)
+				// Parse variable name and type
+				varNameNode := ParseName(p)
+				varTypeNode := ParseType(p)
+				// Store variable node in extra
+				varBody := VarBody{
+					NameIdx: varNameNode.SelfIdx,
+					TypeIdx: varTypeNode.SelfIdx,
+				}
+				varNode.LhsIdx = uint32(p.Ast.Extra.Alloc(varBody))
+				varNode.CharIdx = varNameNode.CharIdx
+				varNode = p.Ast.UpdateNode(varNode)
+				// Link one variable to the next
+				listVarNode = p.LinkNode(listVarNode, varNode)
+				if p.CurrKind() != TOKEN_RPAREN {
+					p.Consume(TOKEN_COMMA, 0)
+				}
+			}
+			p.Consume(TOKEN_RPAREN, 0)
+			retTypeNode := ParseRetType(p)
+			blockNode := ParseBlock(p)
+			// Create the function node
+			funcBody := FunBody{
+				NameIdx:  nameNode.SelfIdx,
+				TypeIdx:  retTypeNode.SelfIdx,
+				HasPub:   hasPub,
+				BlockIdx: blockNode.SelfIdx,
+			}
+			funcNode.LhsIdx = uint32(p.Ast.Extra.Alloc(funcBody))
+			funcNode.CharIdx = nameNode.CharIdx
+			funcNode.SetFlag(NODE_HAS_EXTRA)
+			funcNode = p.Ast.UpdateNode(funcNode)
+			// Link one entity to the next
+			listEntyNode = p.LinkNode(listEntyNode, funcNode)
+		case TOKEN_STRUCT:
+			p.Consume(TOKEN_STRUCT, 0)
+			nameNode := ParseName(p)
+			p.Consume(TOKEN_LBRACE, 0)
+			// Parse member variables inside structs
+			for p.CurrKind() != TOKEN_FUNCTION && p.CurrKind() != TOKEN_RBRACE {
+				hasPub := p.Exists(TOKEN_PUB)
+				varNameNode := ParseName(p)
+				varTypeNode := ParseType(p)
+				if p.CurrKind() != TOKEN_FUNCTION && p.CurrKind() != TOKEN_RBRACE {
+					p.Consume(TOKEN_COMMA, 0)
+				}
+				Ignore(hasPub, varNameNode, varTypeNode)
+			}
+			// Parse functions and structs inside structs
+			for p.CurrKind() != TOKEN_RBRACE {
+				hasPub := p.Exists(TOKEN_PUB)
+				ParseEntityList(p, IsEntityStruct)
+				if !IsEntityStruct(p.CurrKind()) && p.CurrKind() != TOKEN_RBRACE {
+					Die(p.Hecc(EStructInStruct))
+				}
+				Ignore(hasPub)
+			}
+			p.Consume(TOKEN_RBRACE, 0)
+			Ignore(nameNode)
+		default:
+			Die(Todo("parse-entity"))
+		}
+		Ignore(hasPub)
+		if !n.Kind.IsValid() {
+			n = listEntyNode
+		}
+	}
+	return n
+}
+
+func ParseRetType(p *Parser) Node {
+	n := Node{}
+	switch p.CurrKind() {
+	case TOKEN_LBRACE:
+		n.CharIdx = uint16(p.CurrToken().Span[0])
+		n.Kind = NODE_UNIT
+		n = p.Ast.AddNode(n)
+	default:
+		n = ParseType(p)
+	}
+	return n
+}
+
+func ParseType(p *Parser) Node {
+	n := Node{}
+	switch p.CurrKind() {
+	case TOKEN_XNAME:
+		n = ParseName(p)
+	default:
+		Die(Todo("parse-type"))
+	}
+	return n
+}
+
+func ParseBlock(p *Parser) Node {
+	n := Node{}
+
+	lbraceToken := p.Consume(TOKEN_LBRACE, 0)
+	s := ParseStmtList(p, InStmt)
+	p.Consume(TOKEN_RBRACE, 0)
+
+	blockBody := BlockBody{
+		StmtList: s.SelfIdx,
+	}
+	n.LhsIdx = uint32(p.Ast.Extra.Alloc(blockBody))
+	n.CharIdx = uint16(lbraceToken.Span[0])
+	n.SetFlag(NODE_HAS_EXTRA)
+	n.Kind = NODE_BLOCK
+	n = p.Ast.AddNode(n)
+
+	return n
+}
+
+func ParseStmtList(p *Parser, b BlockKind) Node {
+	listStmtNode := Node{}
+	n := Node{}
+	for IsStmtOkay(p.CurrKind(), b) {
+		switch p.CurrKind() {
+		case TOKEN_XNAME, TOKEN_AMPERSAND:
+			switch p.PeekKind(1) {
+			// Single variable declaration
+			// a := expr
+			// Multi variable declaration
+			// a, &b, c&, d := expr
+			// Variable assignment
+			// a += expr
+			// a -= expr
+			// a *= expr
+			// a /= expr
+			// a++
+			// a--
+			// Loop iter range
+			// a in expr
+			// BUG: Won't work for
+			// a[i] <op> expr
+			// a.b  <op> expr
+			case TOKEN_AMPERSAND, TOKEN_COLONEQ, TOKEN_EQ, TOKEN_COMMA:
+				isEndOp := func(k TokenKind) bool {
+					switch k {
+					case TOKEN_COLONEQ, TOKEN_EQ:
+						return true
+					default:
+						return false
+					}
+				}
+				letStmtBody := LetBody{}
+				listVarNode := Node{}
+				stmtNode := Node{}
+
+				// Iterate until we don't find the end operator
+				for !isEndOp(p.CurrKind()) {
+					hasVar := p.Exists(TOKEN_AMPERSAND)
+					varNode := ParseLvalExpr(p)
+					if !listVarNode.Kind.IsValid() {
+						letStmtBody.VarList = varNode.SelfIdx
+						stmtNode.CharIdx = varNode.CharIdx
+					}
+					listVarNode = p.LinkNode(listVarNode, varNode)
+					if !isEndOp(p.CurrKind()) {
+						p.Consume(TOKEN_COMMA, 0)
+					}
+					Ignore(hasVar, varNode)
+				}
+				opToken := p.CurrToken()
+				p.Consume(opToken.Kind, 0)
+				exprNode := ParseExpr(p, b)
+				p.Maybe(TOKEN_SEMICOLON)
+
+				letStmtBody.ExprIdx = exprNode.SelfIdx
+				stmtNode.LhsIdx = uint32(p.Ast.Extra.Alloc(letStmtBody))
+				stmtNode.SetFlag(NODE_HAS_EXTRA)
+				stmtNode.Kind = NODE_LET
+				stmtNode = p.Ast.AddNode(stmtNode)
+
+				listStmtNode = p.LinkNode(listStmtNode, stmtNode)
+			// Common function call
+			// a()
+			case TOKEN_LPAREN:
+				Die(p.Hecc(0))
+			default:
+				Die(p.Hecc(0))
+			}
+		case TOKEN_FOR:
+			p.Consume(TOKEN_FOR, 0)
+			ParseStmtList(p, InFor)
+			p.Consume(TOKEN_LBRACE, 0)
+			ParseStmtList(p, InStmt)
+			p.Consume(TOKEN_RBRACE, 0)
+			hasThen := p.Exists(TOKEN_THEN)
+			if hasThen {
+				p.Consume(TOKEN_LBRACE, 0)
+				ParseStmtList(p, InStmt)
+				p.Consume(TOKEN_RBRACE, 0)
+			}
+		case TOKEN_MATCH:
+			Die(Todo("parse-match"))
+		case TOKEN_IF:
+			Die(Todo("parse-if"))
+		case TOKEN_BREAK:
+			Die(Todo("parse-break"))
+		case TOKEN_CONTINUE:
+			Die(Todo("parse-continue"))
+		case TOKEN_COLON:
+			colonToken := p.Consume(TOKEN_COLON, 0)
+			exprNode := ParseExpr(p, InStmt)
+
+			yieldBody := YieldBody{
+				ExprIdx: exprNode.SelfIdx,
+			}
+			yieldNode := Node{}
+			yieldNode.LhsIdx = uint32(p.Ast.Extra.Alloc(yieldBody))
+			yieldNode.CharIdx = uint16(colonToken.Span[0])
+			yieldNode.Kind = NODE_YIELD
+			yieldNode.SetFlag(NODE_HAS_EXTRA)
+			yieldNode = p.Ast.AddNode(yieldNode)
+
+			listStmtNode = p.LinkNode(listStmtNode, yieldNode)
+		/*
+			case TOKEN_XNAME:
+				lvalExprNode := ParseExpr(p, b)
+				switch p.CurrKind() {
+				case TOKEN_PLUSEQ, TOKEN_MINUSEQ, TOKEN_STAREQ, TOKEN_SLASHEQ, TOKEN_EQ, TOKEN_IN:
+					isEndOp := func(k TokenKind) bool {
+						switch k {
+						case TOKEN_PLUSEQ, TOKEN_MINUSEQ, TOKEN_STAREQ, TOKEN_SLASHEQ, TOKEN_EQ:
+							return true
+						default:
+							return false
+						}
+					}
+					Ignore(isEndOp)
+				default:
+					if p.CurrKind() == TOKEN_PLUS && p.PeekKind(1) == TOKEN_PLUS {
+						p.Consume(TOKEN_PLUS, 0)
+						p.Consume(TOKEN_PLUS, 0)
+						p.Maybe(TOKEN_SEMICOLON)
+						p.Ast.NewNode(NODE_INCREMENT)
+					} else if p.CurrKind() == TOKEN_MINUS && p.PeekKind(1) == TOKEN_MINUS {
+						p.Consume(TOKEN_MINUS, 0)
+						p.Consume(TOKEN_MINUS, 0)
+						p.Maybe(TOKEN_SEMICOLON)
+						p.Ast.NewNode(NODE_DECREMENT)
+					}
+				}
+				Ignore(lvalExprNode)
+		*/
+		case TOKEN_WHILE:
+			Die(p.Hecc(0))
+		default:
+			Die(p.Hecc(0))
+		}
+		if !n.Kind.IsValid() {
+			n = listStmtNode
+		}
+	}
+	Ignore(listStmtNode)
+	return n
+}
+
+func ParseList(p *Parser, k TokenKind, sep TokenKind, end TokenKind) Node {
+	n := Node{}
+	for p.CurrKind() != end {
+		p.Consume(k, 0)
+		if p.CurrKind() != end {
+			p.Consume(sep, 0)
+		}
+	}
+	return n
+}
+
+func ParseLvalExpr(p *Parser) Node {
+	n := p.Ast.NewNode(NODE_NONE)
+	switch p.CurrKind() {
+	case TOKEN_XNAME:
+		switch p.PeekKind(1) {
+		case TOKEN_AMPERSAND:
+			nameNode := ParseName(p)
+			ampToken := p.Consume(TOKEN_AMPERSAND, 0)
+			n.LhsIdx = nameNode.SelfIdx
+			n.CharIdx = nameNode.CharIdx
+			n.Kind = NODE_ASSIGN
+			n = p.Ast.UpdateNode(n)
+			Ignore(nameNode, ampToken)
+		case TOKEN_LBRACK:
+			Die(Todo("parse-lval-expr-array"))
+		case TOKEN_LPAREN:
+			Die(Todo("parse-lval-expr-call"))
+		case TOKEN_DOT:
+			Die(Todo("parse-lval-expr-field"))
+		default:
+			nameNode := ParseName(p)
+			n.LhsIdx = nameNode.SelfIdx
+			n.CharIdx = nameNode.CharIdx
+			n.Kind = NODE_VARIABLE
+			n = p.Ast.UpdateNode(n)
+			Ignore(nameNode)
+		}
+	default:
+		Die(Todo("parse-lval-expr"))
+	}
+	return n
+}
+
+func ParseExpr(p *Parser, b BlockKind) Node {
+	return ParseBindExpr(p, b, 0)
+}
+
+func ParseBindExpr(p *Parser, b BlockKind, minbp int) Node {
+	n := func() Node {
+		switch p.CurrKind() {
+		case TOKEN_FOR, TOKEN_IF, TOKEN_MATCH,
+			TOKEN_LBRACK, TOKEN_LPAREN,
+			TOKEN_XNAME, TOKEN_XINT,
+			TOKEN_XTRUE, TOKEN_XFALSE,
+			TOKEN_DOT:
+			return ParseCompExpr(p, b, 0)
+		}
+		Die(p.Hecc(0))
+		return Node{}
+	}()
+out:
+	for {
+		// In case of expr++ and expr--, we break out, as they're stmts.
+		switch {
+		case p.CurrKind() == TOKEN_PLUS && p.PeekKind(1) == TOKEN_PLUS:
+			break out
+		case p.CurrKind() == TOKEN_MINUS && p.PeekKind(1) == TOKEN_MINUS:
+			break out
+		}
+		switch p.CurrKind() {
+		case TOKEN_PLUS, TOKEN_MINUS, TOKEN_STAR, TOKEN_SLASH:
+			lbp, rbp := InfixBind(p.CurrKind())
+			if lbp < minbp {
+				break out
+			}
+			p.Consume(p.CurrKind(), 0)
+			rhs := ParseBindExpr(p, b, rbp)
+			Ignore(rhs)
+		default:
+			break out
+		}
+	}
+	return n
+}
+
+func ParseCompExpr(p *Parser, b BlockKind, minbp int) Node {
+	n := Node{}
+	switch p.CurrKind() {
+	case TOKEN_FOR:
+		p.Consume(TOKEN_FOR, 0)
+		ParseStmtList(p, InFor)
+		p.Consume(TOKEN_LBRACE, 0)
+		ParseStmtList(p, InStmt)
+		p.Consume(TOKEN_RBRACE, 0)
+		hasThen := p.Exists(TOKEN_THEN)
+		if hasThen {
+			p.Consume(TOKEN_LBRACE, 0)
+			ParseStmtList(p, InStmt)
+			p.Consume(TOKEN_RBRACE, 0)
+		}
+		n = p.Ast.NewNode(NODE_FOR)
+	// Parse arrays: [3]int.{0, 1, 2}
+	case TOKEN_LBRACK:
+		switch p.PeekKind(1) {
+		case TOKEN_RBRACK:
+			Die(Todo("slice-exprs"))
+		case TOKEN_XINT:
+			switch p.PeekKind(2) {
+			case TOKEN_RBRACK:
+				n.SetCharIdx(p.CurrToken().Span[0])
+				p.Consume(TOKEN_LBRACK, 0)
+				p.Consume(TOKEN_XINT, 0)
+				p.Consume(TOKEN_RBRACK, 0)
+				typeNode := ParseType(p)
+				p.Consume(TOKEN_DOT, 0)
+				p.Consume(TOKEN_LBRACE, 0)
+				listExprNode := Node{}
+				for i := 0; p.CurrKind() != TOKEN_RBRACE; i++ {
+					exprNode := ParseExpr(p, b)
+					listExprNode = p.LinkNode(listExprNode, exprNode)
+					if p.CurrKind() != TOKEN_RBRACE {
+						p.Consume(TOKEN_COMMA, EParseArrayBodyExpectComma)
+					}
+					Ignore(exprNode)
+				}
+				p.Consume(TOKEN_RBRACE, 0)
+				n.Kind = NODE_ARRAY
+				n = p.Ast.AddNode(n)
+				Ignore(typeNode)
+			default:
+				Die(Todo("wut?"))
+			}
+		default:
+		}
+	// Parse tuples: (T,U,V).{0, 1, 2}
+	case TOKEN_LPAREN:
+		switch p.PeekKind(2) {
+		case TOKEN_COMMA:
+			n.SetCharIdx(p.CurrToken().Span[0])
+			p.Consume(TOKEN_LPAREN, 0)
+			for p.CurrKind() != TOKEN_RPAREN {
+				ParseType(p)
+				if p.CurrKind() != TOKEN_RPAREN {
+					p.Consume(TOKEN_COMMA, 0)
+				}
+			}
+			p.Consume(TOKEN_RPAREN, 0)
+			p.Consume(TOKEN_DOT, 0)
+			p.Consume(TOKEN_LBRACE, 0)
+			listExprNode := Node{}
+			for i := 0; p.CurrKind() != TOKEN_RBRACE; i++ {
+				exprNode := ParseExpr(p, b)
+				listExprNode = p.LinkNode(listExprNode, exprNode)
+				if p.CurrKind() != TOKEN_RBRACE {
+					p.Consume(TOKEN_COMMA, 0)
+				}
+				Ignore(exprNode)
+			}
+			p.Consume(TOKEN_RBRACE, 0)
+			n.Kind = NODE_STRUCT
+			n = p.Ast.AddNode(n)
+		default:
+			Die(Todo("wut?"))
+		}
+	case TOKEN_XNAME:
+		switch p.PeekKind(1) {
+		// Parse structs: A.{.a=0, .b=2, .c=3}
+		case TOKEN_DOT:
+			n.SetCharIdx(p.CurrToken().Span[0])
+			p.Consume(TOKEN_XNAME, 0)
+			p.Consume(TOKEN_DOT, 0)
+			p.Consume(TOKEN_LBRACE, 0)
+			listExprNode := Node{}
+			for p.CurrKind() != TOKEN_RBRACE {
+				p.Consume(TOKEN_DOT, EParseStructBodyExpectDot)
+				p.Consume(TOKEN_XNAME, 0)
+				p.Consume(TOKEN_EQ, 0)
+				exprNode := ParseExpr(p, b)
+				listExprNode = p.LinkNode(listExprNode, exprNode)
+				if p.CurrKind() != TOKEN_RBRACE {
+					p.Consume(TOKEN_COMMA, EParseStructBodyExpectComma)
+				}
+				Ignore(exprNode)
+			}
+			p.Consume(TOKEN_RBRACE, 0)
+			n.Kind = NODE_STRUCT
+			n = p.Ast.AddNode(n)
+		// Parse calls: A(0, 1, 2)
+		case TOKEN_LPAREN:
+			n.SetCharIdx(p.CurrToken().Span[0])
+			p.Consume(TOKEN_XNAME, 0)
+			p.Consume(TOKEN_LPAREN, 0)
+			listExprNode := Node{}
+			for i := 0; p.CurrKind() != TOKEN_RPAREN; i++ {
+				exprNode := ParseExpr(p, b)
+				listExprNode = p.LinkNode(listExprNode, exprNode)
+				if p.CurrKind() != TOKEN_RPAREN {
+					p.Consume(TOKEN_COMMA, 0)
+				}
+				Ignore(exprNode)
+			}
+			n.Kind = NODE_CALL
+			p.Consume(TOKEN_RPAREN, 0)
+			n = p.Ast.AddNode(n)
+		default:
+			// Are we constucting a struct and forgot to add the dot after name?
+			if p.PeekKind(1) == TOKEN_LBRACE && p.PeekKind(2) == TOKEN_DOT {
+				Die(p.Hecc(EParseStructInitExpectDot))
+			}
+			n.SetCharIdx(p.CurrToken().Span[0])
+			p.Consume(TOKEN_XNAME, 0)
+			n.Kind = NODE_NAME
+			n = p.Ast.AddNode(n)
+		}
+	// Parse init: .{1, true, Loc.{.x=0, .y=0}}
+	case TOKEN_DOT:
+		switch p.PeekKind(1) {
+		case TOKEN_LBRACE:
+			dotToken := p.Consume(TOKEN_DOT, 0)
+			p.Consume(TOKEN_LBRACE, 0)
+			listExprNode := Node{}
+			for p.CurrKind() != TOKEN_RBRACE {
+				exprNode := ParseExpr(p, b)
+				listExprNode = p.LinkNode(listExprNode, exprNode)
+				if p.CurrKind() != TOKEN_RBRACE {
+					p.Consume(TOKEN_COMMA, 0)
+				}
+				Ignore(exprNode)
+			}
+			n.SetCharIdx(dotToken.Span[0])
+			n.Kind = NODE_STRUCT
+			p.Consume(TOKEN_RBRACE, 0)
+			n = p.Ast.AddNode(n)
+		default:
+			Die(Todo("parse-dot-expr"))
+		}
+	case TOKEN_XINT:
+		n.SetCharIdx(p.CurrToken().Span[0])
+		p.Consume(TOKEN_XINT, 0)
+		n.Kind = NODE_INT
+		n = p.Ast.AddNode(n)
+	case TOKEN_XTRUE, TOKEN_XFALSE:
+		n.SetCharIdx(p.CurrToken().Span[0])
+		p.Consume(p.CurrKind(), 0)
+		n.Kind = NODE_BOOL
+		n = p.Ast.AddNode(n)
+	default:
+		Die(Todo("parse-expr"))
+	}
+	if !n.Kind.IsValid() {
+		Die(p.Hecc(0))
+	}
+	return n
+}
+
+func ParseName(p *Parser) Node {
+	n := Node{}
+	nameToken := p.Consume(TOKEN_XNAME, 0)
+	n.SetCharIdx(nameToken.Span[0])
+	n.Kind = NODE_NAME
+	n = p.Ast.AddNode(n)
+	return n
+}
+
+func InfixBind(k TokenKind) (int, int) {
+	switch k {
+	case TOKEN_PLUS, TOKEN_MINUS:
+		return 1, 2
+	case TOKEN_STAR, TOKEN_SLASH:
+		return 3, 4
+	case TOKEN_DOT:
+		return 6, 5
+	default:
+		Die(Todo("infix-bind"))
+	}
+	return 0, 0
+}
+
+func IsStmtOkay(k TokenKind, b BlockKind) bool {
+	switch b {
+	case InStmt:
+		return IsStmt(k)
+	case InFor:
+		return IsStmtFor(k)
+	default:
+		Die(Todo("is-stmt-okay"))
+	}
+	return false
+}
+
+type BlockKind uint8
+
+const (
+	InStmt BlockKind = iota
+	InFor
+	InIf
+)
+
+func IsEntity(k TokenKind) bool {
+	switch k {
+	case TOKEN_PUB, TOKEN_FUNCTION, TOKEN_STRUCT:
+		return true
+	default:
+		return false
+	}
+}
+func IsEntityStruct(k TokenKind) bool {
+	switch k {
+	case TOKEN_PUB, TOKEN_FUNCTION:
+		return true
+	default:
+		return false
+	}
+}
+
+func IsStmt(k TokenKind) bool {
+	switch k {
+	case TOKEN_LET, TOKEN_FOR, TOKEN_MATCH, TOKEN_IF, TOKEN_BREAK, TOKEN_CONTINUE:
+		return true
+	case TOKEN_XNAME:
+		return true
+	case TOKEN_LBRACE:
+		return true
+	case TOKEN_COLON:
+		return true
+	default:
+		return false
+	}
+}
+func IsStmtFor(k TokenKind) bool {
+	switch k {
+	case TOKEN_LET, TOKEN_WHILE:
+		return true
+	case TOKEN_XNAME:
+		return true
+	default:
+		return false
+	}
 }
 
 func LexWord(code string, charIdx int, lineIdx int) Token {
@@ -134,9 +767,6 @@ func LexWord(code string, charIdx int, lineIdx int) Token {
 		if a == 'b' && b == 'r' && c == 'e' && d == 'a' && e == 'k' && isdel(f) {
 			t.Kind = TOKEN_BREAK
 			t.Span = s5
-		} else if a == 'b' && b == 'o' && c == 'o' && d == 'l' && isdel(e) {
-			t.Kind = TOKEN_BOOL
-			t.Span = s4
 		}
 	case 'c':
 		if a == 'c' && b == 'o' && c == 'n' && d == 't' && e == 'i' && f == 'n' && g == 'u' && h == 'e' && isdel(i) {
@@ -164,7 +794,7 @@ func LexWord(code string, charIdx int, lineIdx int) Token {
 			t.Kind = TOKEN_FOR
 			t.Span = s3
 		} else if a == 'f' && b == 'n' && isdel(c) {
-			t.Kind = TOKEN_FUNC
+			t.Kind = TOKEN_FUNCTION
 			t.Span = s2
 		}
 	case 'i':
@@ -173,21 +803,6 @@ func LexWord(code string, charIdx int, lineIdx int) Token {
 			t.Span = s2
 		} else if a == 'i' && b == 'n' && isdel(c) {
 			t.Kind = TOKEN_IN
-			t.Span = s2
-		} else if a == 'i' && b == 'n' && c == 't' && isdel(d) {
-			t.Kind = TOKEN_INT
-			t.Span = s3
-		} else if a == 'i' && b == '6' && c == '4' && isdel(d) {
-			t.Kind = TOKEN_I64
-			t.Span = s3
-		} else if a == 'i' && b == '3' && c == '2' && isdel(d) {
-			t.Kind = TOKEN_I32
-			t.Span = s3
-		} else if a == 'i' && b == '1' && c == '6' && isdel(d) {
-			t.Kind = TOKEN_I16
-			t.Span = s3
-		} else if a == 'i' && b == '8' && isdel(c) {
-			t.Kind = TOKEN_I8
 			t.Span = s2
 		}
 	case 'l':
@@ -254,18 +869,6 @@ func LexWord(code string, charIdx int, lineIdx int) Token {
 		} else if a == 'u' && b == 's' && c == 'e' && isdel(d) {
 			t.Kind = TOKEN_USE
 			t.Span = s3
-		} else if a == 'u' && b == '6' && c == '4' && isdel(d) {
-			t.Kind = TOKEN_U64
-			t.Span = s3
-		} else if a == 'u' && b == '3' && c == '2' && isdel(d) {
-			t.Kind = TOKEN_U32
-			t.Span = s3
-		} else if a == 'u' && b == '1' && c == '6' && isdel(d) {
-			t.Kind = TOKEN_U16
-			t.Span = s3
-		} else if a == 'u' && b == '8' && isdel(c) {
-			t.Kind = TOKEN_U8
-			t.Span = s2
 		}
 	case 'w':
 		if a == 'w' && b == 'h' && c == 'i' && d == 'l' && e == 'e' && isdel(f) {
@@ -469,7 +1072,7 @@ func LexWord(code string, charIdx int, lineIdx int) Token {
 	return t
 }
 
-func testLexer(p Parser) {
+func TestLexer(p Parser) {
 	for !p.IsEof() {
 		if p.Code[p.State.CharIdx] == '\n' {
 			p.State.LineIdx++

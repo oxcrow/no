@@ -146,6 +146,33 @@ func main() {
 
 			return asts, codes
 		}()
+
+		// Iterate through all entities in each file and populate the env
+		// BUG: This will not work for struct, enum, etc.
+		for astIdx, ast := range asts {
+			code := codes[astIdx]
+			headIdx, hasHead := func() (int, bool) {
+				for i, e := range ast.Nodes {
+					switch e.Kind {
+					case NODE_FUNCTION:
+						return i, true
+					default:
+						Die(Todo("infer-enty"))
+					}
+				}
+				return 0, false
+			}()
+			if !hasHead {
+				continue
+			}
+
+			for i, e := range ast.IterNodeList(headIdx) {
+				Ignore(i, e)
+			}
+
+			Ignore(code, astIdx)
+		}
+
 		Ignore(asts, codes)
 	case "help", "h":
 		usage()

@@ -52,13 +52,14 @@ fast:
 clean:
 	-go clean
 
-test: pain
-
-pain: build
+test: step
+step: build
 	@# 1. Build the executable before we begin the tests
 	@# 2. Search through ../test/step for .no files
 	@# 3. Sort the results so they are sorted in asending order
 	@# 4. Run each command so that we can test them one by one
+	-@find ../test/step/pass/ -maxdepth 3 -type f -name "*.no" -print0 | sort -z | xargs -0 -I {} $(no) compile "{}"
+pain: build
 	-@find ../test/pain/pass/ -maxdepth 3 -type f -name "*.no" -print0 | sort -z | xargs -0 -I {} $(no) compile "{}"
 
 run:

@@ -21,6 +21,16 @@ func DieAt(m []string, file string, line int) {
 	panic(a + "\n\n" + b + c)
 }
 
+func DieIn(m []string, n int) {
+	file, line := func() (string, int) {
+		_, file, line, _ := runtime.Caller(n + 2)
+		_, file, _ = strings.Cut(file, "nox")
+		file = "nox" + file
+		return file, line
+	}()
+	DieAt(m, file, line)
+}
+
 func Die(m []string) {
 	file, line := func() (string, int) {
 		_, file, line, _ := runtime.Caller(2)
@@ -41,6 +51,14 @@ func Info(m string) string {
 
 func Hint(m string) string {
 	return fmt.Sprintf("    %sHint:%s %s", ANSI_GREEN, ANSI_RESET, m)
+}
+
+func Line(i int, m string) string {
+	return fmt.Sprintf("    %s%5d%s %s", ANSI_GREEN, i, ANSI_RESET, m)
+}
+
+func Mark(i int, m string) string {
+	return fmt.Sprintf("    %s%5s%s %s", ANSI_GREEN, " ", ANSI_RESET, m)
 }
 
 func Todo(m string) []string {
