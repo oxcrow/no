@@ -2,14 +2,20 @@
 .ignore.*
 
 # basic files and folders
+**/__pycache__/**
 **/.zig-cache/**
 **/zig-out/**
 **/_build/**
 **/build/**
+nimble.develop
+nimble.paths
+nimbledeps
 
 # files created during compilation
 *.opam
+*.pyc
 *.out
+*.on
 *.o
 *.bc
 *.bt
@@ -17,3 +23,5 @@
 
 # stuff
 wtf.no
+wut.no
+no
