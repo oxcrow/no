@@ -14,7 +14,8 @@ build:
 clean:
 	-rm no
 
-test: build pain step
+test:
+	nimble test --cc:tcc --threads:off --nimcache:/dev/shm/nimcache-tests --outdir:/dev/shm/nimcache-tests --verbosity:0
 pain:
 	@# 1. Build the executable before we begin the tests
 	@# 2. Search through ../test/pain for .no files
@@ -26,7 +27,7 @@ step:
 
 run: runapp
 runapp:
-	@$(no) run wtf.no
+	@$(no) compile wtf.no
 runlsp:
 	@$(no) tool lsp
 

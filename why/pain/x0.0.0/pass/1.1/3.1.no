@@ -1,0 +1,22 @@
+omit {*
+
+fn main() int {
+    x := for *sum, *i := (0, 3); i>0; i-- {
+        sum += i;
+    } then {
+        sum
+    };
+    x-6
+}
+
+*}
+
+(fn main () int {
+    (def [x]
+        (for [(def [*sum *i] (tuple (0 3))) (> i 0) (-- i)] {
+            (set sum (+ sum i))
+        } {
+            sum
+        }))
+    (- x 6)
+})
