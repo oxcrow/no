@@ -76,7 +76,94 @@
 ##  3. Bloated tools (LSPs) that consume Gigabytes of RAM -- Need we say more?
 ##
 
-import nox/base
+import std/[memfiles, cmdline, os]
+
+import nox/[base, parse]
+
+proc usage() =
+    proc command(command: string, message: string): string =
+        "    " & ansiColor(fgGreen) & command & ansiColor(fgDefault) & message
+
+    writeLine(stderr, "Usage: no command options* source arguments*")
+    writeLine(stderr, "")
+    writeLine(stderr, "No: A language for the workers of the world.")
+    writeLine(stderr, "")
+    writeLine(stderr, "command:")
+    writeLine(stderr, command("compile  c  ", "Compile code to an executable."))
+    writeLine(stderr, command("run      r  ", "Execute code in interpreter."))
+    writeLine(stderr, command("tool     t  ", "Execute compiler tool."))
+    writeLine(stderr, command("help     h  ", "Display help."))
+    writeLine(stderr, "")
+    writeLine(stderr, command("Hint: ", "Run $ no help <command>."))
+    writeLine(stderr, "")
+
+    writeLine(stderr, goodbye())
+
+type
+    Command = enum
+        Compile = "compile"
+        Run = "run"
+        Tool = "tool"
+        Help = "help"
+
+    Args = object
+        case command*: Command
+        of Compile, Run:
+            path*: string
+        of Tool, Help:
+            name*: string
+
+proc parseArgs(): Args =
+    let params = commandLineParams()
+
+    if params.len() == 0:
+        usage()
+        quit(0)
+    else:
+        let command = params[0]
+        case command
+        of "compile", "c":
+            if params.len() > 1:
+                let a = Args(command: Compile, path: params[1])
+                return a
+            else:
+                quit(0)
+        of "run", "r":
+            if params.len() > 1:
+                let a = Args(command: Run, path: params[1])
+                return a
+            else:
+                quit(0)
+        else:
+            usage()
+            quit(0)
+
+proc compileModule(path: string) =
+    # mmap will crash if file is empty, so we avoid that
+    if getFileSize(path) == 0:
+        return
+    # mmap the root file, so we don't waste time copying it to memory
+    var file = memfiles.open(path, mode = fmRead)
+    defer: file.close()
+    # Get the code by casting the raw bytes to a char array
+    let code = Span[char](
+        data: cast[ptr UncheckedArray[char]](file.mem),
+        len: file.size-1
+    )
+
+    let ast = parseFile(code)
+
+    discard ast
+
+proc main() =
+    # Parse command line args and execute command
+    let a = parseArgs()
+
+    case a.command
+    of Compile:
+        compileModule(a.path)
+    else:
+        quit(0)
 
 when isMainModule:
-    echo(bye())
+    main()

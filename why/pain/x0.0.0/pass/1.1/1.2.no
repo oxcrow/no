@@ -1,0 +1,24 @@
+rec fn fac(n: int) int {
+    x := match n { 0, 1 -> 1, _ -> n*tor(n-1) };
+    x
+}
+
+and fn tor(n: int) int {
+    x := match n {
+    0,1 -> 1,
+    2 -> {
+        n*tor(n-1)
+    },
+    _ ->
+        n*tor(n-1),
+    };
+    x
+}
+
+fn ial() int {
+    tor(0)
+}
+
+pub fn main() int {
+    fac(5)*tor(1)*ial()-120
+}

@@ -1,0 +1,8 @@
+pub fn main() int {
+    x := for &sum, &i := (0, 3); i>0; i-- {
+        sum += i;
+    } then {
+        sum
+    };
+    x-6
+}

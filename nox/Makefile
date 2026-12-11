@@ -26,7 +26,7 @@ step:
 
 run: runapp
 runapp:
-	@$(no) run wtf.no
+	@$(no) compile wtf.no
 runlsp:
 	@$(no) tool lsp
 

@@ -1,0 +1,12 @@
+fn fac(n: int) int {
+    x := if n == 0 {
+        1
+    } else {
+        n*fac(n-1)
+    };
+    x
+}
+
+pub fn main() int {
+    fac(5)-120
+}
