@@ -1,0 +1,15 @@
+omit {*
+
+fn main() int {
+	x := [4]int{1, 2, 3, 5};
+	y := (int,f64){7, 9};
+	x[0]*y[0]-7
+}
+
+*}
+
+(fn main () int {
+	(def [x] (array (4 int) {1 2 3 5}))
+	(def [y] (tuple (int f64) {7 9}))
+	(- (* (at x 0) (at y 0)) 7)
+})

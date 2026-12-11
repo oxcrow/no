@@ -1,0 +1,11 @@
+omit {*
+
+fn main() int {
+	0*1
+}
+
+*}
+
+(fn main () int {
+	(* 0 1)
+})
