@@ -232,7 +232,7 @@ proc parseList*(p: var Parser, k: TokenKind, lineIdx: int): int =
 proc parseFile*(code: Span[char]): Nst =
     # Initialize the parser state before we start
     var p = Parser(
-        code: code, lineIdx: 0, charIdx: 0, cst: @[], ast: @[],
+        code: code, lineIdx: 0, charIdx: 0, tokIdx: -1, cst: @[], ast: @[],
     )
     p.ast.add(Node())
     p.lexWord()
@@ -270,6 +270,8 @@ proc parseFile*(code: Span[char]): Nst =
             prevIdx = nextIdx
         else:
             break
+
+    dumpAst()
 
     p.ast[0] = Node() # Reset the head
 

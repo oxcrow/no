@@ -44,6 +44,8 @@ type
         nextIdx*: u32
         # What is the index of the token in the CST? (Not AST)
         tokIdx*: u32
+        # What data is stored in the AST node?
+        lhsIdx*: u32
         # What kind of node is this?
         kind*: TokenKind
 

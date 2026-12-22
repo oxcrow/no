@@ -76,9 +76,9 @@
 ##  3. Bloated tools (LSPs) that consume Gigabytes of RAM -- Need we say more?
 ##
 
-import std/[memfiles, cmdline, os]
+import std/[memfiles, cmdline, os, tables]
 
-import nox/[base, parse]
+import nox/[base, parse, data]
 
 proc usage() =
     proc command(command: string, message: string): string =
@@ -151,7 +151,12 @@ proc compileModule(path: string) =
         len: file.size-1
     )
 
-    let nst = parseFile(code)
+    # Parse all files in module and intern their strings
+    let (nst, sym) = block:
+        var nst = parseFile(code)
+        var sym = initTable[Name, u32]()
+        storeNames(sym, nst, code)
+        (nst, sym)
 
     discard nst
 
