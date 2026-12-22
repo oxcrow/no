@@ -1,0 +1,14 @@
+(define (empty) :() ())
+
+(define (main) :()
+  (empty))
+
+---
+
+fn empty() () {
+
+}
+
+fn main() () {
+    empty()
+}

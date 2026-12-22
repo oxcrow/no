@@ -1,0 +1,17 @@
+(define (zero)
+  (define x (+ 0 1))
+  (* 0 x))
+
+(define (main)
+  (zero))
+
+---
+
+fn zero() {
+    let x = 0+1;
+    0*x
+}
+
+fn main() {
+    zero()
+}

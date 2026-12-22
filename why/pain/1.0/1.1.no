@@ -1,0 +1,27 @@
+(define Node (struct x :int y :int))
+
+(define (zero) :int
+  (define (sqr x y) (* x y))
+  (define x (+ 0 1))
+  (define y (* 1 0))
+  (sqr x y))
+
+(define (main) :int
+  (define n (Node 0 (zero)))
+  (+ (at n x) (at n y)))
+
+---
+
+struct Node { x int, y int }
+
+fn zero() {
+    let sqr = |x,y| x*y;
+    let x = 0 + 1;
+    let y = 1 * 0;
+    sqr(x, y)
+}
+
+fn main() {
+    let n = Node{0, zero()};
+    n.x + n.y
+}

@@ -1,0 +1,14 @@
+(define (zero) :int 0)
+
+(define (main) :int
+  (zero))
+
+---
+
+fn zero() int {
+    0
+}
+
+fn main() int {
+    zero()
+}

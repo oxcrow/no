@@ -1,0 +1,14 @@
+(define Node (struct x :int y :int))
+
+(define (main) :int
+  (define n (Node 0 0))
+  (+ n.x n.y))
+
+---
+
+struct Node { x int, y int }
+
+fn main() {
+    let n = Node{0, 0};
+    n.x + n.y
+}

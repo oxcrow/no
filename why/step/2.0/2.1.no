@@ -1,0 +1,28 @@
+(recurse fac tor)
+
+(define (fac n sum)
+  (if (= n 0)
+    (tor sum)
+    (fac (- n 1)) (* n sum)))
+
+(define (tor sum) sum)
+
+(define (main)
+  (- (fac 5) 120))
+
+---
+
+rec fn fac(n, sum) {
+    if n = 0 {
+        tor(sum)
+    } else {
+        fac(n-1, n*sum)
+    }
+}
+and fn tor(sum) {
+    sum
+}
+
+fn main() {
+    fac(5) - 120
+}
