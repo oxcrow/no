@@ -1,0 +1,5 @@
+def main() int {
+    let ab = [0, 1];
+    let cd = (2, 3);
+    ab[0]*cd[1]
+}
